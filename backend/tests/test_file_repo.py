@@ -28,3 +28,18 @@ async def test_devices_survive_restart(tmp_path):
     third = FileRepo(str(path))
     await third.init()
     assert await third.get_device("mitra-001") is None
+
+
+@pytest.mark.asyncio
+async def test_registry_seeded_from_env_when_no_disk(tmp_path):
+    """Render free has no disk: on every boot the registry comes from MITRA_DEVICES_JSON."""
+    src = FileRepo(str(tmp_path / "a.json"))
+    await src.init()
+    dev, _ = make_device("mitra-001", "main", "", None, None, False)
+    await src.create_device(dev)
+    seed = (tmp_path / "a.json").read_text(encoding="utf-8")
+
+    fresh = make_repo(f"file:{tmp_path / 'boot' / 'devices.json'}", seed)   # empty disk after restart
+    await fresh.init()
+    d = await fresh.get_device("mitra-001")
+    assert d is not None and d.secret_hash == dev.secret_hash

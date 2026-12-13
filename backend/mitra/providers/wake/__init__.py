@@ -88,7 +88,7 @@ class SttKeywordDetector:
     needs_stt = True   # the session must call feed()/matches() instead of process()
 
     def __init__(self, keywords: list[str], margin_db: float = 8.0, end_silence_ms: int = 500,
-                 min_speech_ms: int = 160, max_segment_s: float = 4.0, preroll_ms: int = 300):
+                 min_speech_ms: int = 160, max_segment_s: float = 2.5, preroll_ms: int = 300):
         import re
 
         alts = "|".join(re.escape(k.strip().lower()) for k in keywords if k.strip())

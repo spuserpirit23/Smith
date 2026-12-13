@@ -42,13 +42,18 @@ wake:
   preroll_s: 1.0
 
 stt:
-  provider: ${MITRA_STT_PROVIDER:-google}           # google | openai_compat | aws_transcribe | mock
+  provider: ${MITRA_STT_PROVIDER:-google}           # google | openai_compat | chat_audio | aws_transcribe | mock
   aws_transcribe:
     region: ${AWS_REGION:-ap-south-1}
   openai_compat:
     base_url: ${STT_BASE_URL:-https://api.groq.com/openai/v1}
     api_key: ${STT_API_KEY:-}
     model: ${STT_MODEL:-whisper-large-v3-turbo}
+  chat_audio:
+    # Audio sent to a multimodal chat model (Gemini's OpenAI endpoint by default): no local model.
+    base_url: ${STT_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai}
+    api_key: ${STT_API_KEY:-}
+    model: ${STT_MODEL:-gemini-flash-lite-latest}
   google:
     # Free Google Web Speech endpoint; leave empty to use the library's built-in test key.
     api_key: ${GOOGLE_STT_API_KEY:-}
@@ -77,7 +82,7 @@ llm:
 
 tts:
   # First provider is primary; the rest are automatic fallbacks (FR-6.5).
-  providers: ${MITRA_TTS_PROVIDERS:-piper_local}   # comma list: piper_local | polly | openai_compat | mock
+  providers: ${MITRA_TTS_PROVIDERS:-piper_local}   # comma list: piper_local | robo_voice | edge | polly | openai_compat | mock
   sample_rate: 16000
   polly:
     region: ${AWS_REGION:-ap-south-1}
@@ -88,17 +93,28 @@ tts:
     api_key: ${TTS_API_KEY:-}
     model: ${TTS_MODEL:-gpt-4o-mini-tts}
     voice: ${TTS_VOICE:-alloy}
+  edge:
+    # Microsoft Edge neural voices (free, no key, unofficial). List: edge-tts --list-voices
+    voice: ${EDGE_VOICE:-en-IN-NeerjaNeural}
+    rate: ${EDGE_RATE:-+0%}
+    voices:
+      hi: ${EDGE_VOICE_HI:-hi-IN-SwaraNeural}
   piper_local:
     # Runs on the box's CPU (~30x faster than real time). Voices are baked into the image.
     model_path: ${PIPER_MODEL:-/models/piper/en_US-lessac-medium.onnx}
     voices:                   # extra voices by ISO-639-1 code; Devanagari sentences use "hi"
       hi: ${PIPER_MODEL_HI:-/models/piper/hi_IN-pratham-medium.onnx}
+  robo_voice:
+    # CosyVoice zero-shot cloning server from third_party/robo-voice/api.py.
+    # Run it in its Python 3.10 environment, then set MITRA_TTS_PROVIDERS=robo_voice,piper_local.
+    base_url: ${ROBO_VOICE_BASE_URL:-http://127.0.0.1:8010}
+    timeout_s: ${ROBO_VOICE_TIMEOUT_S:-90}
 
 vision:
   # Default: Gemma 3 4B (multimodal) on the same Ollama as the chat model.
   provider: ${MITRA_VISION_PROVIDER:-openai_compat} # openai_compat | bedrock | anthropic | rekognition | mock | none
   min_confidence: 0.6       # FR-5.2
-  capture_timeout_s: 6
+  capture_timeout_s: ${VISION_CAPTURE_TIMEOUT_S:-6}   # raise when uploads go over HTTPS/a tunnel
   describe_timeout_s: ${VISION_DESCRIBE_TIMEOUT_S:-10}   # local CPU models: raise (first call loads the model)
   default_camera_role: user # which paired camera answers "what do you see?"
   intents:                  # utterances that trigger a capture (case-insensitive regex)

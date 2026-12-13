@@ -1,0 +1,8 @@
+# Speech-to-text for the Mitra stack: faster-whisper behind an OpenAI-compatible endpoint
+# (tools/whisper_server.py). The model downloads into the whisper_models volume on first start.
+FROM python:3.11-slim
+RUN pip install --no-cache-dir faster-whisper fastapi "uvicorn[standard]" python-multipart
+COPY whisper_server.py /app/whisper_server.py
+ENV WHISPER_HOST=0.0.0.0 WHISPER_PORT=8000 WHISPER_MODEL=base HF_HOME=/models
+EXPOSE 8000
+CMD ["python", "/app/whisper_server.py"]

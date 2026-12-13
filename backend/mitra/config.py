@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     # Broker URL handed to devices. Empty -> <public host>/mqtt (via the Caddy proxy). Local runs
     # without a proxy: Mosquitto's WebSocket listener, e.g. ws://192.168.1.10:9001
     mqtt_public_url: str = ""
+    # Hosts with one public port (Render): the backend relays wss://<host>/mqtt to Mosquitto's
+    # WebSocket listener inside the same container, e.g. ws://127.0.0.1:9001. Empty = off.
+    mqtt_ws_upstream: str = ""
+    # Hosts without a persistent disk (Render free): seed the device registry (file: DATABASE_URL)
+    # from this JSON (the content of devices.json: ids + secret hashes, never secrets).
+    devices_json: str = ""
     log_level: str = "INFO"
     log_json: bool = True
 

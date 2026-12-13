@@ -40,19 +40,35 @@ services:
       MITRA_DATA_DIR: /data
       LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
       VISION_BASE_URL: ${VISION_BASE_URL:-http://ollama:11434/v1}
+      STT_BASE_URL: ${STT_BASE_URL:-http://whisper:8000/v1}
     volumes:
       - mosq_auth:/mosquitto/auth
       - api_data:/data
       - ../backend/config:/app/config:ro      # persona / provider config without rebuilding
     depends_on:
       postgres: {condition: service_healthy}
-      ollama-pull: {condition: service_completed_successfully}
+      # Only when the local-llm profile is on (COMPOSE_PROFILES=local-llm); hosted LLMs skip it.
+      ollama-pull: {condition: service_completed_successfully, required: false}
+      whisper: {condition: service_started}
     mem_limit: 900m             # Piper voices (~65 MB each) live in this process
+    logging: *logging
+
+  # Speech-to-text (faster-whisper, CPU). Also powers the keyword wake word ("Smith").
+  whisper:
+    build:
+      context: ../tools
+      dockerfile: Dockerfile.whisper
+    restart: unless-stopped
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}    # tiny | base | small (small is better but ~3x slower)
+    volumes: [whisper_models:/models]
+    mem_limit: 1500m
     logging: *logging
 
   # Local LLM + vision on the box's CPU: no per-token bill. Reached only on the internal network.
   ollama:
     image: ollama/ollama:0.32.11
+    profiles: ["local-llm"]               # off when a hosted LLM (e.g. Gemini) is configured
     restart: unless-stopped
     environment:
       OLLAMA_KEEP_ALIVE: "-1"           # never unload: a cold load adds seconds to the next reply
@@ -70,6 +86,7 @@ services:
   # One-shot: pull the configured models into the volume (no-op once present), then exit.
   ollama-pull:
     image: ollama/ollama:0.32.11
+    profiles: ["local-llm"]
     environment:
       OLLAMA_HOST: http://ollama:11434
       MODELS: "${LLM_MODEL:-gemma3:4b} ${VISION_MODEL:-gemma3:4b}"
@@ -114,5 +131,6 @@ volumes:
   api_data: {}
   pg_data: {}
   ollama_models: {}
+  whisper_models: {}
   mosq_auth: {}
   mosq_data: {}

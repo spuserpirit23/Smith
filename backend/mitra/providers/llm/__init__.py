@@ -229,25 +229,37 @@ class OpenAICompatLLM:
             body["reasoning_effort"] = self.reasoning_effort
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         think = ThinkFilter()
+        retry_without_effort = False
         try:
             async with self._client.stream(
                 "POST", f"{self.base_url}/chat/completions", json=body, headers=headers
             ) as r:
-                if r.status_code >= 400:
+                if r.status_code == 400 and "reasoning_effort" in body:
+                    # Not every model accepts every value (e.g. newer Gemini rejects "none"): drop the
+                    # hint for this model from now on and retry once, rather than failing every turn.
+                    log.warning("llm rejected reasoning_effort=%r; retrying without it", self.reasoning_effort,
+                                extra={"model": self.model})
+                    self.reasoning_effort = ""
+                    retry_without_effort = True
+                elif r.status_code >= 400:
                     raise ProviderError(f"llm http {r.status_code}: {(await r.aread())[:200]!r}")
-                async for ev in _sse_lines(r):
-                    choices = ev.get("choices") or []
-                    if choices:
-                        delta = choices[0].get("delta", {}).get("content")
-                        if delta and (text := think.feed(delta)):
-                            yield text
-                if tail := think.flush():
-                    yield tail
-                if think.leaked:
-                    log.error("llm streamed reasoning as reply text: model %r is thinking-only; use a "
-                              "non-thinking/instruct model (see docs/LOCAL_MODELS.md)", self.model)
+                else:
+                    async for ev in _sse_lines(r):
+                        choices = ev.get("choices") or []
+                        if choices:
+                            delta = choices[0].get("delta", {}).get("content")
+                            if delta and (text := think.feed(delta)):
+                                yield text
+                    if tail := think.flush():
+                        yield tail
+                    if think.leaked:
+                        log.error("llm streamed reasoning as reply text: model %r is thinking-only; use a "
+                                  "non-thinking/instruct model (see docs/LOCAL_MODELS.md)", self.model)
         except httpx.HTTPError as e:
-            raise ProviderError(f"llm stream failed: {e}") from e
+            raise ProviderError(f"llm stream failed: {e!r}") from e
+        if retry_without_effort:
+            async for text in self.stream(system, messages):
+                yield text
 
     async def warm_up(self, system: str) -> None:
         """Load the model and cache the system-prompt prefix before the first real turn.

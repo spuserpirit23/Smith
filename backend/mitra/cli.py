@@ -58,6 +58,11 @@ def cmd_provision(a) -> None:
         if r.status_code >= 400:
             sys.exit(f"HTTP {r.status_code}: {r.text}")
         body = r.json()
+    if getattr(a, "phone_link", None):
+        # Phone web app: everything after "#" stays in the phone's browser (never sent to the server).
+        print("Open this on the phone (keep it private, it contains the secret):")
+        print(f"  {a.phone_link.rstrip('/')}/app/#id={body['id']}&key={body['secret']}")
+        return
     out = Path(a.out or f"{a.id}.nvs.csv")
     out.write_text(body["nvs_csv"])
     os.chmod(out, 0o600)
@@ -143,6 +148,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--role", choices=["user", "room"])
     p.add_argument("--history-opt-in", action="store_true")
     p.add_argument("--out")
+    p.add_argument("--phone-link", metavar="SERVER_URL",
+                   help="print a pairing link for the phone web app instead of writing an NVS CSV")
     p.set_defaults(fn=cmd_provision)
 
     sub.add_parser("devices").set_defaults(fn=lambda a: _print(_client().get("/v1/admin/devices")))

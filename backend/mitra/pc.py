@@ -405,10 +405,12 @@ class PcDevice:
                  f"camera={'webcam #%d' % self.a.camera if self.cam else 'off'})")
         if self.a.mode == "cloud" and self.wake_mode != "cloud":
             self.say("  server has no wake engine (MITRA_WAKE_PROVIDER) -> using push-to-talk")
-        self.mic = Mic(self.a.mic, self._on_mic)
+        if not self.a.no_mic:
+            self.mic = Mic(self.a.mic, self._on_mic)
         self.spk = Speaker(self.a.speaker)
         if self.a.manual:
-            self.say("ready.  Enter = talk / stop    l = look (camera test)    s = snapshot    q = quit\n")
+            controls = "Enter = start/stop listening" if self.a.no_mic else "Enter = talk / stop"
+            self.say(f"ready.  {controls}    l = look (camera test)    s = snapshot    q = quit\n")
         else:
             self.say("ready.  Mitra will greet you - just talk. It keeps listening after each reply.\n"
                      "        Enter = talk / interrupt    l = look    s = snapshot    q = quit\n")
@@ -508,6 +510,8 @@ def main() -> None:
     ap.add_argument("--manual", action="store_true",
                     help="no greeting / hands-free listening: press Enter for every turn")
     ap.add_argument("--mic", type=int, help="input device index (see `mitra-pc devices`)")
+    ap.add_argument("--no-mic", action="store_true",
+                    help="connect and show protocol logs without opening a microphone")
     ap.add_argument("--speaker", type=int, help="output device index")
     ap.add_argument("--camera", type=int, default=0, help="webcam index")
     ap.add_argument("--no-camera", action="store_true")

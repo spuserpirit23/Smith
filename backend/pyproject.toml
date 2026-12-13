@@ -33,6 +33,8 @@ wake = ["onnxruntime>=1.18", "scipy>=1.11", "tqdm", "requests", "scikit-learn>=1
 speech = ["SpeechRecognition>=3.14"]
 # Fully local / zero-API-cost TTS (CPU). Heavier image.
 local = ["piper-tts>=1.2"]
+# Free cloud voices (Microsoft Edge read-aloud) for hosts too small for Piper.
+edge = ["edge-tts>=7.0", "miniaudio>=1.59"]
 # Opus uplink decoding (needs libopus on the host)
 opus = ["opuslib==3.0.1"]
 # Run Mitra on a PC: laptop mic/speaker as the main board, webcam as the camera (mitra-pc)
@@ -46,6 +48,10 @@ mitra-pc = "mitra.pc:main"
 
 [tool.setuptools.packages.find]
 include = ["mitra*"]
+
+[tool.setuptools.package-data]
+# The phone web app (served at /app) ships inside the package.
+mitra = ["web/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

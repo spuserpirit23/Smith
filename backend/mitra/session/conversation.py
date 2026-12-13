@@ -305,20 +305,41 @@ class DeviceSession:
             self.detector.best = 0.0
 
     async def _check_wake_keyword(self, seg: bytes) -> None:
-        """STT wake: transcribe one idle speech segment; wake if it contains the keyword."""
-        async def one() -> AsyncIterator[bytes]:
-            yield seg
+        """STT wake: transcribe idle speech segments; wake if one contains the keyword.
 
-        try:
-            tr = await asyncio.wait_for(self.rt.p.stt.transcribe(one(), self.language), self.stt_s)
-        except (asyncio.TimeoutError, ProviderError) as e:
-            log.warning("wake stt failed", extra={"device": self.device.id, "err": repr(e)})
-            return
-        hit = self.detector is not None and self.detector.matches(tr.text)
-        log.info("wake check: %r", tr.text, extra={"device": self.device.id, "audio_s": round(len(seg) / 32000, 1),
-                                                    "wake": hit})
-        if hit and self.phase == "idle":
-            await self._on_wake("stt", max(0.5, float(tr.confidence)))
+        Runs one transcription at a time. Segments that arrive meanwhile aren't dropped: the
+        newest one waits in ``_kw_pending`` and is checked next (older ones are superseded), so
+        the wake word is never missed just because the previous check was still running.
+        """
+        import inspect
+
+        stt = self.rt.p.stt
+        # Whisper's prompt biases it towards the wake word ("Smith" instead of "Sweets").
+        hint = ""
+        if "prompt" in inspect.signature(stt.transcribe).parameters and self.detector is not None:
+            words = [w.strip().title() for w in getattr(self.detector, "keywords", []) if w.strip()]
+            hint = ". ".join(f"Hey {w}" for w in words) + "." if words else ""
+        while seg is not None:
+            async def one(data: bytes = seg) -> AsyncIterator[bytes]:
+                yield data
+
+            try:
+                call = stt.transcribe(one(), self.language, prompt=hint) if hint else stt.transcribe(one(), self.language)
+                tr = await asyncio.wait_for(call, self.stt_s)
+            except (asyncio.TimeoutError, ProviderError) as e:
+                log.warning("wake stt failed", extra={"device": self.device.id, "err": repr(e)})
+                tr = None
+            if tr is not None:
+                hit = self.detector is not None and self.detector.matches(tr.text)
+                log.info("wake check: %r", tr.text, extra={"device": self.device.id,
+                                                            "audio_s": round(len(seg) / 32000, 1), "wake": hit})
+                if hit and self.phase == "idle":
+                    self._kw_pending = None
+                    await self._on_wake("stt", max(0.5, float(tr.confidence)))
+                    return
+            seg, self._kw_pending = getattr(self, "_kw_pending", None), None
+            if self.phase != "idle":
+                return
 
     async def on_audio(self, chunk: bytes) -> None:
         if self.muted or not chunk:
@@ -329,8 +350,10 @@ class DeviceSession:
             if self.detector is not None and getattr(self.detector, "needs_stt", False):
                 for seg in self.detector.feed(chunk):   # RAM only; dropped after transcription
                     busy = getattr(self, "_kw_task", None)
-                    if busy is None or busy.done():     # one at a time; skip if still busy
+                    if busy is None or busy.done():
                         self._kw_task = asyncio.create_task(self._check_wake_keyword(seg))
+                    else:
+                        self._kw_pending = seg          # checked right after the current one
             elif self.detector is not None:
                 score = self.detector.process(chunk)  # RAM only; chunk is dropped after this
                 self._log_wake_check(chunk)
