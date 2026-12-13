@@ -15,7 +15,7 @@ persona:
 conversation:
   context_turns: 10          # FR-4.2: last N turns kept in session context
   no_speech_timeout_s: 6     # FR-1.3
-  end_of_speech_silence_ms: 800
+  end_of_speech_silence_ms: 600   # was 800; raise it again if people get cut off mid-sentence
   max_utterance_s: 15
   max_repeat_prompts: 2      # FR-1.4
   min_transcript_confidence: 0.45
