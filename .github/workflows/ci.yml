@@ -16,6 +16,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: sudo apt-get update && sudo apt-get install -y mosquitto
+      # Ubuntu 26.04 confines /usr/sbin/mosquitto with AppArmor to /etc/mosquitto, so the broker can't
+      # read the test's temporary config ("broker did not start"). Unload that profile on this runner.
+      - run: if [ -f /etc/apparmor.d/mosquitto ]; then sudo apparmor_parser -R /etc/apparmor.d/mosquitto; fi
       - run: pip install -e '.[dev,aws]'
       - run: ruff check mitra tests
       - run: pytest -q
