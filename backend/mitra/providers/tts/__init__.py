@@ -13,7 +13,7 @@ from typing import AsyncIterator, Iterable
 
 import httpx
 
-from ...audio.pcm import resample, tone
+from ...audio.pcm import from_wav, resample, tone
 from ..base import ProviderError, TTSProvider
 from ..llm import iterate_in_thread
 
@@ -155,6 +155,76 @@ class PiperLocalTTS:
 
         async for chunk in iterate_in_thread(make_iter):
             yield chunk
+
+
+class EdgeTTS:
+    """Microsoft Edge "read aloud" neural voices via the ``edge-tts`` package: free, no key, no
+    local model, so it suits tiny hosts (Render free: 0.1 CPU). Unofficial service: keep a
+    fallback (e.g. piper_local where it fits) for production.
+
+    ``voices`` maps ISO-639-1 codes to voice names; Devanagari sentences use "hi".
+    """
+
+    name = "edge"
+
+    def __init__(self, voice: str = "en-IN-NeerjaNeural", voices: dict[str, str] | None = None,
+                 rate: str = "+0%"):
+        try:
+            import edge_tts  # noqa: F401
+            import miniaudio  # noqa: F401
+        except ImportError as e:  # pragma: no cover
+            raise ProviderError("edge-tts / miniaudio not installed (pip install '.[edge]')") from e
+        self._voices = {"default": voice, **{k.lower(): v for k, v in (voices or {}).items() if v}}
+        self.rate = rate
+
+    async def synthesize(self, text: str, language: str) -> AsyncIterator[bytes]:
+        import edge_tts
+        import miniaudio
+
+        voice = self._voices[pick_voice_key(text, language, self._voices)]
+        mp3 = bytearray()
+        try:
+            async for part in edge_tts.Communicate(text, voice, rate=self.rate).stream():
+                if part["type"] == "audio":
+                    mp3 += part["data"]
+        except Exception as e:  # noqa: BLE001
+            raise ProviderError(f"edge tts failed: {e!r}") from e
+        if not mp3:
+            raise ProviderError("edge tts returned no audio")
+        # One sentence at a time, so decoding the whole MP3 adds little latency.
+        decoded = miniaudio.decode(bytes(mp3), output_format=miniaudio.SampleFormat.SIGNED16,
+                                   nchannels=1, sample_rate=16000)
+        pcm = decoded.samples.tobytes()
+        for i in range(0, len(pcm), CHUNK):
+            yield pcm[i:i + CHUNK]
+
+
+class RoboVoiceTTS:
+    """Adapter for the bundled Robo-Voice / CosyVoice service.
+
+    Robo-Voice exposes ``POST /speak`` as a multipart form and returns a WAV file.
+    Keeping CosyVoice in its own Python 3.10 environment avoids its PyTorch stack
+    conflicting with Mitra's lightweight Python 3.11+ backend.
+    """
+
+    name = "robo_voice"
+
+    def __init__(self, base_url: str, timeout_s: float = 90.0):
+        self.base_url = base_url.rstrip("/")
+        self._client = httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=5))
+
+    async def synthesize(self, text: str, language: str) -> AsyncIterator[bytes]:
+        try:
+            response = await self._client.post(f"{self.base_url}/speak", data={"text": text})
+            response.raise_for_status()
+            pcm, source_rate = from_wav(response.content)
+        except (httpx.HTTPError, ValueError) as e:
+            raise ProviderError(f"robo voice synthesis failed: {e}") from e
+        if not pcm:
+            raise ProviderError("robo voice returned no audio")
+        pcm = resample(pcm, source_rate)
+        for i in range(0, len(pcm), CHUNK):
+            yield pcm[i:i + CHUNK]
 
 
 class MockTTS:

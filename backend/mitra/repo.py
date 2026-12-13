@@ -341,13 +341,18 @@ class FileRepo(MemoryRepo):
 
     _DATES = ("last_seen", "created_at")
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, seed_json: str = "") -> None:
         super().__init__()
         from pathlib import Path
 
         self.path = Path(path)
+        self.seed_json = seed_json
 
     async def init(self) -> None:
+        if not self.path.exists() and self.seed_json.strip():
+            # No persistent disk (e.g. Render free): start from the registry kept in an env var.
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(self.seed_json, encoding="utf-8")
         if not self.path.exists():
             return
         for raw in json.loads(self.path.read_text(encoding="utf-8")):
@@ -383,9 +388,9 @@ class FileRepo(MemoryRepo):
         self._save()
 
 
-def make_repo(dsn: str) -> Repo:
+def make_repo(dsn: str, seed_json: str = "") -> Repo:
     if dsn.startswith("file:"):
-        return FileRepo(dsn[len("file:"):])
+        return FileRepo(dsn[len("file:"):], seed_json)
     return PostgresRepo(dsn) if dsn else MemoryRepo()
 
 

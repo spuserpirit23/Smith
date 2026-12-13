@@ -23,6 +23,7 @@ static char *s_text_buf;          // reassembly for fragmented text frames
 static size_t s_text_cap;
 static volatile uint32_t s_pause_s;
 static volatile bool s_was_upgraded;
+static volatile bool s_rejected;   // handshake answered 401/403 (bad credentials / disabled)
 
 static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -40,9 +41,12 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
         g_app.ws_connected = false;
         xEventGroupSetBits(s_ev, BIT_DOWN);
         break;
-    case WEBSOCKET_EVENT_ERROR:
+    case WEBSOCKET_EVENT_ERROR: {
+        int status = d ? d->error_handle.esp_ws_handshake_status_code : 0;
+        if (status == 401 || status == 403) s_rejected = true;
         xEventGroupSetBits(s_ev, BIT_DOWN);
         break;
+    }
     case WEBSOCKET_EVENT_DATA:
         // Server frames are <= 3200 bytes (< buffer_size), so continuation frames (op 0) are not
         // expected; treat them by whatever we were assembling.
@@ -86,6 +90,7 @@ static void link_task(void *arg)
         }
         xEventGroupClearBits(s_ev, BIT_UP | BIT_DOWN);
         s_was_upgraded = false;
+        s_rejected = false;
         esp_websocket_client_start(s_client);
         EventBits_t b = xEventGroupWaitBits(s_ev, BIT_UP | BIT_DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(15000));
         if (b & BIT_UP) {
@@ -93,9 +98,14 @@ static void link_task(void *arg)
             xEventGroupWaitBits(s_ev, BIT_DOWN, pdTRUE, pdFALSE, portMAX_DELAY);
         }
         esp_websocket_client_stop(s_client);
-        if (!s_was_upgraded) {
-            // Handshake refused before upgrade = bad credentials or disabled device (HTTP 403).
+        if (s_rejected) {
+            // The server answered and refused us (HTTP 401/403): bad credentials or a disabled
+            // device. Retrying fast won't help, so back off up to 5 minutes.
             backoff_s = backoff_s < 60 ? backoff_s * 2 : 300;
+        } else if (backoff_s > 30) {
+            // Server unreachable (PC off, tunnel down, no internet): keep retrying every <= 30 s
+            // so the robot is back within half a minute of the server returning.
+            backoff_s = 30;
         }
         ESP_LOGI(TAG, "reconnecting in %lu s", (unsigned long)backoff_s);
         vTaskDelay(pdMS_TO_TICKS(backoff_s * 1000));

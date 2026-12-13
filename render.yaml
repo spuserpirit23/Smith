@@ -1,0 +1,77 @@
+.# Render Blueprint: Mitra backend on the free plan. Dashboard -> New -> Blueprint -> this repo.
+# You'll be asked for the two "sync: false" values: GEMINI_API_KEY and MITRA_DEVICES_JSON.
+# Everything else is generated or fixed below. See deploy/render/README.md.
+services:
+  - type: web
+    name: mitra
+    runtime: docker
+    plan: free
+    region: singapore                       # closest Render region to India
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      # ---- secrets you provide
+      - key: GEMINI_API_KEY                 # answers, camera descriptions and speech-to-text
+        sync: false
+      - key: MITRA_DEVICES_JSON             # device registry (ids + secret hashes); see README
+        sync: false
+      # ---- secrets Render generates
+      - key: MITRA_ADMIN_TOKEN
+        generateValue: true
+      - key: MITRA_SIGNING_SECRET
+        generateValue: true
+      - key: MITRA_MQTT_PASSWORD
+        generateValue: true
+      # ---- storage: no disk on the free plan, registry re-seeded from MITRA_DEVICES_JSON on boot
+      - key: MITRA_DATABASE_URL
+        value: file:/data/devices.json
+      # ---- camera broker inside the container, reached via wss://<app>.onrender.com/mqtt
+      - key: MITRA_MQTT_HOST
+        value: 127.0.0.1
+      - key: MITRA_MQTT_PORT
+        value: "1883"
+      - key: MITRA_MOSQUITTO_PASSWD_FILE
+        value: /data/mosq/passwd
+      - key: MITRA_MQTT_WS_UPSTREAM
+        value: ws://127.0.0.1:9001
+      # ---- providers (all free tiers)
+      - key: MITRA_STT_PROVIDER
+        value: chat_audio
+      - key: STT_MODEL
+        value: gemini-flash-lite-latest
+      - key: MITRA_LLM_PROVIDER
+        value: openai_compat
+      - key: LLM_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: LLM_MODEL
+        value: gemini-flash-lite-latest
+      - key: LLM_REASONING_EFFORT
+        value: none
+      - key: MITRA_VISION_PROVIDER
+        value: openai_compat
+      - key: VISION_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: VISION_MODEL
+        value: gemini-flash-latest
+      - key: VISION_REASONING_EFFORT
+        value: none
+      - key: VISION_PROMPT_STYLE
+        value: json
+      - key: VISION_DESCRIBE_TIMEOUT_S
+        value: "20"
+      - key: MITRA_TTS_PROVIDERS
+        value: edge
+      - key: EDGE_VOICE
+        value: en-IN-NeerjaNeural
+      - key: MITRA_WAKE_PROVIDER
+        value: openwakeword                 # "Hey Jarvis" on the CPU: no API calls while idle
+      - key: MITRA_WAKE_MODEL
+        value: hey_jarvis
+      - key: MITRA_WAKE_THRESHOLD
+        value: "0.25"
+      - key: MITRA_STORAGE_PROVIDER
+        value: local
+      - key: MITRA_LOG_JSON
+        value: "false"

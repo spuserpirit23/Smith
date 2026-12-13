@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Mitra</title>
+<style>
+  :root {
+    --bg: #14161c; --panel: #1d2029; --line: #2c303c; --text: #eef0f5; --muted: #9aa1b2;
+    --accent: #5b8cff; --listen: #3ecf8e; --think: #f5b942; --speak: #5b8cff; --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--err); margin-right: 6px; }
+  .dot.on { background: var(--listen); }
+  #conn { color: var(--muted); font-size: 14px; }
+  button { font: inherit; color: inherit; border: 1px solid var(--line); background: var(--panel);
+    border-radius: 12px; padding: 10px 14px; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  .icon-btn { background: none; border: none; padding: 6px; font-size: 22px; color: var(--muted); }
+
+  /* face */
+  #stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; }
+  #face { width: min(62vw, 260px); aspect-ratio: 1; border-radius: 50%; background: var(--panel);
+    border: 4px solid var(--line); position: relative; transition: border-color .25s, box-shadow .25s; }
+  #face .eye { position: absolute; top: 36%; width: 14%; height: 18%; background: var(--text); border-radius: 50%; transition: height .2s, top .2s; }
+  #face .eye.l { left: 28%; } #face .eye.r { right: 28%; }
+  #face .mouth { position: absolute; left: 30%; width: 40%; top: 60%; height: 14%;
+    border: 5px solid var(--text); border-top: none; border-radius: 0 0 60px 60px; transition: all .2s; }
+  body[data-state=listening] #face { border-color: var(--listen); box-shadow: 0 0 0 10px rgba(62,207,142,.12); }
+  body[data-state=listening] #face .eye { height: 22%; top: 34%; }
+  body[data-state=processing] #face { border-color: var(--think); }
+  body[data-state=processing] #face .eye { height: 6%; top: 42%; }
+  body[data-state=processing] #face .mouth { height: 0; border-radius: 0; top: 64%; }
+  body[data-state=responding] #face { border-color: var(--speak); animation: talk .35s infinite alternate; }
+  body[data-state=offline] #face { opacity: .5; }
+  @keyframes talk { to { box-shadow: 0 0 0 14px rgba(91,140,255,.15); } }
+  #status { margin-top: 14px; color: var(--muted); min-height: 1.4em; text-align: center; }
+
+  /* transcript */
+  #log { max-height: 28vh; overflow-y: auto; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+  .msg { padding: 8px 12px; border-radius: 14px; max-width: 85%; word-wrap: break-word; }
+  .msg.you { align-self: flex-end; background: #263257; }
+  .msg.mitra { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
+  .msg.sys { align-self: center; color: var(--muted); font-size: 13px; background: none; padding: 2px; }
+
+  /* controls */
+  #controls { display: flex; flex-direction: column; gap: 10px; padding: 8px 0 14px; }
+  #talk { width: 100%; padding: 22px; font-size: 19px; font-weight: 600; border-radius: 18px;
+    background: var(--accent); border: none; color: #fff; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #talk.held { background: var(--listen); transform: scale(.98); }
+  .row { display: flex; gap: 10px; }
+  .toggle { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; }
+  .toggle.on { border-color: var(--accent); background: #22305a; }
+
+  /* setup */
+  #setup { display: none; flex-direction: column; gap: 12px; padding-top: 10px; }
+  body.needs-setup #setup { display: flex; }
+  body.needs-setup #stage, body.needs-setup #controls, body.needs-setup #log { display: none; }
+  label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 14px; }
+  input { font: inherit; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  .hint { color: var(--muted); font-size: 13px; }
+  video, canvas { display: none; }
+</style>
+</head>
+<body class="needs-setup" data-state="offline">
+<header>
+  <h1>Mitra</h1>
+  <div><span id="conn"><span class="dot" id="dot"></span><span id="connText">offline</span></span>
+    <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">&#9881;</button></div>
+</header>
+
+<section id="setup">
+  <p class="hint">Connect this phone to your Mitra server. Your admin runs
+    <code>mitra provision phone-001 --phone-link https://&lt;server&gt;</code> and gives you the link
+    (or the device ID and secret below). They are stored only in this browser.</p>
+  <label>Device ID <input id="devId" autocomplete="off" autocapitalize="off" placeholder="phone-001"></label>
+  <label>Secret <input id="devSecret" type="password" autocomplete="off" placeholder="paste the secret"></label>
+  <button id="saveBtn">Connect</button>
+  <button id="forgetBtn">Forget this phone</button>
+</section>
+
+<section id="stage">
+  <div id="face"><div class="eye l"></div><div class="eye r"></div><div class="mouth"></div></div>
+  <div id="status">Tap Start to begin</div>
+</section>
+
+<div id="log" aria-live="polite"></div>
+
+<section id="controls">
+  <button id="talk" disabled>Start</button>
+  <div class="row">
+    <button class="toggle" id="convBtn" aria-pressed="false">&#128172; Conversation</button>
+    <button class="toggle" id="camBtn" aria-pressed="false">&#128247; Camera</button>
+  </div>
+  <div class="hint" id="modeHint">Hold the button and speak. Turn on Conversation to talk hands-free.</div>
+</section>
+
+<video id="video" playsinline muted></video>
+<canvas id="canvas"></canvas>
+<script src="app.js"></script>
+</body>
+</html>

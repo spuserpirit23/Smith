@@ -85,22 +85,27 @@ class OpenAICompatSTT:
         self.model = model
         self._client = httpx.AsyncClient(timeout=30)
 
-    async def transcribe(self, audio: AsyncIterator[bytes], language: str) -> Transcript:
+    async def transcribe(self, audio: AsyncIterator[bytes], language: str, prompt: str = "") -> Transcript:
+        """``prompt``: optional vocabulary hint (Whisper's initial prompt), e.g. the wake word, so a
+        short name spoken in a noisy room is transcribed as that name rather than a similar word."""
         pcm = await collect(audio)
         if not pcm:
             return Transcript("", 0.0, language)
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        data = {
+            "model": self.model,
+            "language": iso639_1(language),
+            "response_format": "verbose_json",
+            "temperature": "0",
+        }
+        if prompt:
+            data["prompt"] = prompt
         try:
             r = await self._client.post(
                 f"{self.base_url}/audio/transcriptions",
                 headers=headers,
                 files={"file": ("audio.wav", to_wav(pcm), "audio/wav")},
-                data={
-                    "model": self.model,
-                    "language": iso639_1(language),
-                    "response_format": "verbose_json",
-                    "temperature": "0",
-                },
+                data=data,
             )
             r.raise_for_status()
             body = r.json()
@@ -108,6 +113,53 @@ class OpenAICompatSTT:
             raise ProviderError(f"stt http failed: {e}") from e
         text = (body.get("text") or "").strip()
         return Transcript(text, _whisper_confidence(body.get("segments"), text), language)
+
+
+class ChatAudioSTT:
+    """Transcribe by sending the audio to a multimodal chat model (OpenAI-compatible
+    /chat/completions with an ``input_audio`` part), e.g. Gemini via its OpenAI endpoint.
+
+    Useful on hosts too small for a local Whisper (Render free: 0.1 CPU) without another account:
+    the same Gemini key as the LLM. One request per utterance.
+    """
+
+    name = "chat_audio"
+    PROMPT = ("Transcribe this audio exactly as spoken, in the language spoken. Reply with only the "
+              "transcript, no quotes or commentary. If there is no intelligible speech, reply with "
+              "nothing.")
+
+    def __init__(self, base_url: str, api_key: str, model: str, min_dbfs: float = -50.0):
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.min_dbfs = min_dbfs
+        self._client = httpx.AsyncClient(timeout=30)
+
+    async def transcribe(self, audio: AsyncIterator[bytes], language: str) -> Transcript:
+        import base64
+
+        pcm = await collect(audio)
+        # Silence never needs a (rate-limited) API call.
+        if len(pcm) < 3200 or rms_dbfs(pcm) < self.min_dbfs:
+            return Transcript("", 0.0, language)
+        body = {
+            "model": self.model,
+            "temperature": 0,
+            "max_tokens": 200,
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": self.PROMPT + f" Expected language: {language}."},
+                {"type": "input_audio", "input_audio": {"data": base64.b64encode(to_wav(pcm)).decode(),
+                                                        "format": "wav"}},
+            ]}],
+        }
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        try:
+            r = await self._client.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
+            r.raise_for_status()
+            text = (r.json()["choices"][0]["message"].get("content") or "").strip().strip('"').strip()
+        except Exception as e:  # noqa: BLE001
+            raise ProviderError(f"stt chat_audio failed: {e!r}") from e
+        return Transcript(text, 0.9 if text else 0.0, language)
 
 
 def _whisper_confidence(segments: list[dict] | None, text: str) -> float:

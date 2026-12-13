@@ -12,13 +12,14 @@ variable "env" {
 
 variable "instance_type" {
   description = <<-EOT
-    Graviton instance. The LLM, vision model and TTS run on its CPU, so use a non-burstable type
-    (t-series burst credits drain under sustained inference). m7g.xlarge (4 vCPU, 16 GiB) holds the
-    chat + vision models with headroom; c7g.xlarge (4 vCPU, 8 GiB) fits with vision off. More vCPUs
-    = faster replies. See docs/LOCAL_MODELS.md.
+    Graviton instance. Default stack (hosted Gemini LLM + vision): only Whisper STT, Piper TTS,
+    Postgres and Mosquitto run here, so m7g.medium (1 vCPU, 4 GiB, non-burstable) is enough;
+    m7g.large (2 vCPU, 8 GiB) transcribes faster. Fully local LLM + vision on the CPU
+    (COMPOSE_PROFILES=local-llm): m7g.xlarge (4 vCPU, 16 GiB). Avoid t-series: Whisper runs on
+    every utterance (and on idle speech for the "Smith" wake word), which drains burst credits.
   EOT
   type        = string
-  default     = "m7g.xlarge"
+  default     = "m7g.large"
 }
 
 variable "disk_gb" {
@@ -50,9 +51,9 @@ variable "repo_ref" {
 }
 
 variable "mitra_extras" {
-  description = "Backend optional extras baked into the image (local, speech, aws, wake, opus)."
+  description = "Backend optional extras baked into the image (local, speech, aws, wake, opus). aws = boto3 for ssm: secrets (the Gemini key)."
   type        = string
-  default     = "local,speech"
+  default     = "local,aws"
 }
 
 variable "key_name" {

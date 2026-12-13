@@ -1,5 +1,6 @@
 region             = "ap-south-1"
 env                = "proto"
+instance_type      = "m7g.large"    # Gemini stack; m7g.medium is cheaper, m7g.xlarge for local LLMs
 acme_email         = "ops@smithandsky.example"
 # domain           = "mitra.smithandsky.example"   # optional; defaults to <ip>.sslip.io
 # repo_url         = "https://github.com/<org>/mitra.git"

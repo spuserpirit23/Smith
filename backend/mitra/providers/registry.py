@@ -7,8 +7,8 @@ from ..config import AppConfig
 from .base import LLMProvider, ObjectStore, STTProvider, TTSProvider, VisionProvider, WakeWordFactory
 from .llm import AnthropicLLM, BedrockLLM, MockLLM, OpenAICompatLLM
 from .storage import LocalStore, S3Store
-from .stt import AwsTranscribeSTT, GoogleSTT, MockSTT, OpenAICompatSTT
-from .tts import FallbackTTS, MockTTS, OpenAICompatTTS, PiperLocalTTS, PollyTTS
+from .stt import AwsTranscribeSTT, ChatAudioSTT, GoogleSTT, MockSTT, OpenAICompatSTT
+from .tts import EdgeTTS, FallbackTTS, MockTTS, OpenAICompatTTS, PiperLocalTTS, PollyTTS, RoboVoiceTTS
 from .vision import AnthropicVision, BedrockVision, MockVision, OpenAICompatVision, RekognitionVision
 from .wake import MockWakeFactory, OpenWakeWordFactory, SttKeywordFactory
 
@@ -32,6 +32,8 @@ def build_stt(cfg: AppConfig) -> STTProvider:
         return OpenAICompatSTT(c["base_url"], c.get("api_key", ""), c["model"])
     if kind == "google":
         return GoogleSTT(c.get("api_key") or None)
+    if kind == "chat_audio":
+        return ChatAudioSTT(c["base_url"], c.get("api_key", ""), c["model"])
     if kind == "mock":
         return MockSTT()
     raise ValueError(f"unknown stt provider {kind!r}")
@@ -62,6 +64,11 @@ def _one_tts(cfg: AppConfig, kind: str) -> TTSProvider:
     if kind == "piper_local":
         voices = {k: v for k, v in (c.get("voices") or {}).items() if v}
         return PiperLocalTTS(c["model_path"], voices)
+    if kind == "edge":
+        voices = {k: v for k, v in (c.get("voices") or {}).items() if v}
+        return EdgeTTS(c.get("voice") or "en-IN-NeerjaNeural", voices, c.get("rate") or "+0%")
+    if kind == "robo_voice":
+        return RoboVoiceTTS(c.get("base_url", "http://127.0.0.1:8010"), float(c.get("timeout_s", 90)))
     if kind == "mock":
         return MockTTS()
     raise ValueError(f"unknown tts provider {kind!r}")

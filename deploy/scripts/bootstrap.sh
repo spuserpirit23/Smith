@@ -38,6 +38,12 @@ set_kv MITRA_DOMAIN "${MITRA_DOMAIN:-}"
 set_kv ACME_EMAIL "${ACME_EMAIL:-}"
 set_kv AWS_REGION "${AWS_REGION:-}"
 set_kv MITRA_EXTRAS "${MITRA_EXTRAS:-}"
+# Non-AWS hosts (Oracle Cloud, any VM): no SSM, so the Gemini key goes straight into this
+# root-only .env instead of an "ssm:" reference.
+if [ -n "${GEMINI_API_KEY:-}" ]; then
+  set_kv LLM_API_KEY "$GEMINI_API_KEY"
+  set_kv VISION_API_KEY "$GEMINI_API_KEY"
+fi
 
 if [ -n "${MITRA_SSM_PREFIX:-}" ] && command -v aws >/dev/null; then
   token=$(grep '^MITRA_ADMIN_TOKEN=' "$ENV_FILE" | cut -d= -f2)

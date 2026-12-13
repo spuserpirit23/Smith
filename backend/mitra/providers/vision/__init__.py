@@ -157,6 +157,11 @@ class OpenAICompatVision:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         try:
             r = await self._client.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
+            if r.status_code == 400 and "reasoning_effort" in body:
+                # Some models reject some values (e.g. newer Gemini and "none"): drop it and retry.
+                self.reasoning_effort = ""
+                body.pop("reasoning_effort")
+                r = await self._client.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
             r.raise_for_status()
             text = r.json()["choices"][0]["message"]["content"]
         except Exception as e:  # noqa: BLE001

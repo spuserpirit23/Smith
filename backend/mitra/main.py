@@ -18,7 +18,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect, WebSocketState
@@ -66,7 +67,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             if not settings.admin_token or not settings.signing_secret:
                 raise RuntimeError("MITRA_ADMIN_TOKEN and MITRA_SIGNING_SECRET must be set")
             cfg = load_app_config(settings.config_file)
-            rt = Runtime(settings, cfg, make_repo(settings.database_url), build_providers(cfg))
+            rt = Runtime(settings, cfg, make_repo(settings.database_url, settings.devices_json), build_providers(cfg))
         app.state.rt = rt
         await rt.start()
         log.info("mitra backend started", extra={
@@ -87,6 +88,19 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         if not auth.check_admin(authorization, settings.admin_token):
             raise HTTPException(401, "admin token required")
 
+    # ------------------------------------------------------------------ phone web app
+    # Talk to Mitra from a phone browser (mic, speaker, camera). Needs HTTPS for the mic,
+    # except on localhost. Credentials live only in the phone's browser storage.
+    from pathlib import Path
+
+    web_dir = Path(__file__).parent / "web"
+    if web_dir.is_dir():
+        app.mount("/app", StaticFiles(directory=web_dir, html=True), name="app")
+
+        @app.get("/", include_in_schema=False)
+        async def root() -> RedirectResponse:
+            return RedirectResponse("/app/")
+
     # ------------------------------------------------------------------ health / metrics
     @app.get("/healthz")
     async def healthz(request: Request) -> dict[str, Any]:
@@ -103,6 +117,18 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         rt: Runtime = ws.app.state.rt
         device_id = ws.headers.get("x-device-id", "")
         authz = ws.headers.get("authorization", "")
+        subprotocol = None
+        if not device_id:
+            # Browsers can't set WebSocket headers: the phone web app sends its credentials as
+            # subprotocols instead ("mitra.v1", "mitra-id.<id>", "mitra-secret.<secret>"). Unlike
+            # a query string, these never end up in access logs or proxy logs.
+            offered = [p.strip() for p in ws.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+            for p in offered:
+                if p.startswith("mitra-id."):
+                    device_id = p[len("mitra-id."):]
+                elif p.startswith("mitra-secret."):
+                    authz = "Bearer " + p[len("mitra-secret."):]
+            subprotocol = "mitra.v1" if "mitra.v1" in offered else None
         dev = await rt.repo.get_device(device_id) if auth.valid_device_id(device_id) else None
         if (dev is None or dev.kind != "main" or not authz.startswith("Bearer ")
                 or not auth.check_secret(authz[7:], dev.secret_hash)):
@@ -111,7 +137,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         if not dev.enabled:
             await ws.close(code=4403, reason="disabled")
             return
-        await ws.accept()
+        await ws.accept(subprotocol=subprotocol)
         try:
             hello = json.loads(await asyncio.wait_for(ws.receive_text(), 5))
             if hello.get("type") != "hello":
@@ -161,6 +187,51 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                 with contextlib.suppress(Exception):
                     await ws.close()
             log.info("device disconnected", extra={"device": dev.id})
+
+    # ------------------------------------------------------------------ MQTT relay (one-port hosts)
+    if settings.mqtt_ws_upstream:
+        @app.websocket("/mqtt")
+        async def mqtt_relay(ws: WebSocket) -> None:
+            """Pipe MQTT-over-WebSocket frames to Mosquitto in the same container. Auth and ACLs
+            stay with the broker (device id + secret); this is a dumb byte relay."""
+            import websockets
+
+            offered = [p.strip() for p in ws.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+            sub = "mqtt" if "mqtt" in offered else (offered[0] if offered else None)
+            try:
+                upstream = await websockets.connect(settings.mqtt_ws_upstream, subprotocols=[sub or "mqtt"],
+                                                    max_size=2**20, ping_interval=None)
+            except Exception as e:  # noqa: BLE001
+                log.warning("mqtt relay: broker unreachable", extra={"err": repr(e)})
+                await ws.close(code=1013)
+                return
+            await ws.accept(subprotocol=sub)
+
+            async def down() -> None:
+                async for frame in upstream:
+                    await (ws.send_bytes(frame) if isinstance(frame, bytes) else ws.send_text(frame))
+
+            async def up() -> None:
+                while True:
+                    msg = await ws.receive()
+                    if msg["type"] == "websocket.disconnect":
+                        return
+                    if msg.get("bytes") is not None:
+                        await upstream.send(msg["bytes"])
+                    elif msg.get("text") is not None:
+                        await upstream.send(msg["text"])
+
+            tasks = [asyncio.create_task(down()), asyncio.create_task(up())]
+            try:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for t in tasks:
+                    t.cancel()
+                with contextlib.suppress(Exception):
+                    await upstream.close()
+                if ws.client_state != WebSocketState.DISCONNECTED:
+                    with contextlib.suppress(Exception):
+                        await ws.close()
 
     # ------------------------------------------------------------------ camera upload
     @app.post("/v1/camera/{camera_id}/upload/{job_id}")

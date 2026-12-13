@@ -75,3 +75,21 @@ async def test_saying_smith_wakes_and_other_speech_does_not(stack):
     stt = await dev.wait_for("stt")
     assert stt["text"] == "what is two plus two"
     await dev.close()
+
+
+async def test_smith_said_while_previous_check_runs_still_wakes(stack):
+    """A segment arriving while a (slow) transcription runs is queued, not dropped."""
+    from mitra.providers.stt import MockSTT
+    from mitra.sim import SimDevice, silence, speech_like
+
+    stack.rt.p.wake = SttKeywordFactory(["smith"])
+    stack.rt.p.stt.delay_s = 1.0                       # slow STT, like Whisper on a busy CPU
+    secret = await stack.provision("mitra-001")
+    dev = SimDevice(stack.ws_url, "mitra-001", secret, wake="cloud", speed=4)
+    await dev.connect()
+    MockSTT.script[:] = ["people chatting", "Smith"]
+    # Two segments back to back: the second ("Smith") lands while the first is transcribing.
+    await dev.stream(silence(600) + speech_like(700) + silence(700) + speech_like(600) + silence(700))
+    wake = await dev.wait_for("wake", timeout=10)
+    assert wake["engine"] == "stt"
+    await dev.close()
